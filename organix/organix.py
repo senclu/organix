@@ -1,4 +1,5 @@
 import reflex as rx
+from . import db
 
 def home():
     return rx.center(rx.heading("Organix"), min_height="100dvh")
@@ -10,4 +11,5 @@ app = rx.App(
                    radius="large", 
                    appearance="light")
 )
+app.register_lifespan_task(db.initialize)
 app.add_page(home ,route="/", title="Organix")

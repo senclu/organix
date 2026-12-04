@@ -10,3 +10,5 @@ __pycache__/
 *.py[cod]
 .web/
 .states/
+/data/*sqlite3*
+/data
