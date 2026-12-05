@@ -77,7 +77,18 @@ def loading():
 
 
 def home():
-    return rx.center(rx.heading("Organix"), min_height="100dvh")
+    return rx.cond(
+        State.ready,
+        rx.cond(
+            State.username != "",
+            rx.center(
+                rx.vstack(rx.heading("Вы вошли"), button("Выйти", State.logout)),
+                min_height="100dvh",
+            ),
+            auth(),
+        ),
+        loading(),
+    )
 
 app = rx.App(
     html_lang="ru", style={"background": "#f7f6fc"},
@@ -87,4 +98,4 @@ app = rx.App(
                    appearance="light")
 )
 app.register_lifespan_task(db.initialize)
-app.add_page(home ,route="/", title="Organix")
+app.add_page(home, route="/", title="Вход — Organix", on_load=State.load)
