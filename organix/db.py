@@ -10,7 +10,7 @@ import time
 import re
 
 ROOT = Path(__file__).resolve().parents[1]
-DATABASE = ROOT / Path(os.getenv("ORGANIX_DB_PATH") or "data/organix.sqlite3").expanduser()
+DATABASE = ROOT / "data"
 COOKIE = "organix_projects_session"
 SESSION_TIME = 14 * 86400
 
