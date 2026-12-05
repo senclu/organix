@@ -11,7 +11,8 @@ import re
 
 ROOT = Path(__file__).resolve().parents[1]
 DATABASE = ROOT / Path(os.getenv("ORGANIX_DB_PATH") or "data/organix.sqlite3").expanduser()
-
+COOKIE = "organix_projects_session"
+SESSION_TIME = 14 * 86400
 
 class Error(Exception):
     """Сообщение, показываемое пользователю"""
