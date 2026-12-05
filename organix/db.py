@@ -82,8 +82,11 @@ def register(form):
 def login(identifier, password):
     identity = key(clean(identifier, "Ник или почта", 254, required=True))
     with connection() as conn:
-        user = conn.execute(
-            "SELECT id, password_hash FROM users WHERE username_key = ? OR email_key = ?",
+        user = conn.execute("""
+            SELECT id, password_hash 
+            FROM users 
+            WHERE username_key = ? OR email_key = ?
+            """,
             (identity, identity),
         ).fetchone()
     salt, expected = user["password_hash"].split("$") if user else ("00" * 16, "")
@@ -94,7 +97,11 @@ def login(identifier, password):
     token = secrets.token_urlsafe(32)
     now = int(time.time())
     with connection(write=True) as conn:
-        conn.execute("DELETE FROM user_sessions WHERE expires_at <= ?", (now,))
+        conn.execute("""
+                    DELETE FROM user_sessions 
+                     WHERE expires_at <= ?
+                     """, 
+                     (now,))
         conn.execute("INSERT INTO user_sessions VALUES (?, ?, ?)",
                      (token_digest(token), user["id"], now + SESSION_TIME))
     return token
@@ -109,8 +116,11 @@ def session_user(token):
         return None
     with connection() as conn:
         return conn.execute(
-            "SELECT u.id, u.username FROM users u JOIN user_sessions s ON s.user_id = u.id "
-            "WHERE s.token_hash = ? AND s.expires_at > ?", (token_digest(token), int(time.time())),
+            """
+            SELECT u.id, u.username FROM users u JOIN user_sessions s ON s.user_id = u.id
+            WHERE s.token_hash = ? AND s.expires_at > ?
+            """, 
+            (token_digest(token), int(time.time())),
         ).fetchone()
 
 
@@ -121,8 +131,13 @@ def logout(token):
 
 def membership(conn, user, project, admin=False):
     row = conn.execute(
-        "SELECT m.role,p.owner_id FROW project_members m JOIN projects p ON p.id = m.project_id"
-        "WHERE m.user_id = ? AND m.project_id = ?", (user, project),
+        """
+        SELECT m.role, p.owner_id 
+        FROM project_members m 
+        JOIN projects p ON p.id = m.project_id
+        WHERE m.user_id = ? AND m.project_id = ?
+        """, 
+        (user, project),
     ).fetchone()
     if not row:
         raise Error("Проект не найден или доступ к нему закрыт.")
@@ -130,12 +145,12 @@ def membership(conn, user, project, admin=False):
         raise Error("Действие доступно администратору проекта.")
     return row
 PROJECTS = """
-    SELECT p.id, p.title, p.description, m.role,
-        count(t.id) AS total, count(CASE WHEN t.status = 'done' THEN 1 END) AS done
+    SELECT p.id, p.title, p.description, m.role, count(t.id) AS total, 
+    count(CASE WHEN t.status = 'done' THEN 1 END) AS done
     FROM projects p JOIN project_members m ON m.project_id = p.id
     LEFT JOIN tasks t ON t.project_id = p.id
     WHERE m.user_id = ?
-"""
+    """
 
 
 def projects(user):
@@ -143,23 +158,36 @@ def projects(user):
         return conn.execute(PROJECTS + " GROUP BY p.id ORDER BY p.id DESC",(user,)).fetchall()
 
 
-def projects_data(user, project):
+def project_data(user, project):
     with connection() as conn:
         membership(conn, user, project)
-        item = conn.execute(PROJECTS + "AND p.id = ? GROUP BY p.id",(user, project)). fetchone()
+        item = conn.execute(PROJECTS + " AND p.id = ? GROUP BY p.id",(user, project)). fetchone()
         tasks = conn.execute(
-            "SELECT t.*, u.username AS assignee FROM tasks t LEFT JOIN users u"
-            "ON u.id = t.assignee_id WHERE t.project_id = ? ORDER BY t.id",(project,),    
+            """
+            SELECT t.*, u.username AS assignee
+            FROM tasks t
+            LEFT JOIN users u ON u.id = t.assignee_id
+            WHERE t.project_id = ?
+            ORDER BY t.id
+            """, 
+            (project,),    
         ).fetchall()
         members = conn.execute(
-            "SELECT u.id, u.username, u.name, u.bio, u.qualifications, m.role, "
-            "u.id = p.owner_id AS owner FROM project_members m JOIN users u ON u.id = m.user_id "
-            "JOIN projects p ON p.id = m.project_id WHERE p.id = ? ORDER BY owner DESC, u.id",
+            """
+            SELECT u.id, u.username, u.name, u.bio, u.qualifications, m.role, u.id = p.owner_id AS owner 
+            FROM project_members m 
+            JOIN users u ON u.id = m.user_id
+            JOIN projects p ON p.id = m.project_id WHERE p.id = ? ORDER BY owner DESC, u.id
+            """,
             (project,),
         ).fetchall()
         documents = conn.execute(
-            "SELECT id, filename, size, uploader_id FROM project_documents "
-            "WHERE project_id = ? ORDER BY id DESC", (project,),
+            """
+            SELECT id, filename, size, uploader_id 
+            FROM project_documents
+            WHERE project_id = ? ORDER BY id DESC
+            """, 
+            (project,),
         ).fetchall()
     return item, tasks, members, documents
 
