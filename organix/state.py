@@ -2,7 +2,7 @@
 
 import logging
 import sqlite3
-from typing import Any
+from typing import Any, TypedDict
 
 import reflex as rx
 
@@ -11,12 +11,47 @@ from . import db
 log = logging.getLogger(__name__)
 
 
+class Project(TypedDict):
+    id: int
+    title: str
+    description: str
+    progress: int
+    total: int
+    done: int
+
+
+class Member(TypedDict):
+    id: int
+    value: str
+    username: str
+    name: str
+    bio: str
+    qualifications: str
+    admin: bool
+    owner: bool
+
+
+EMPTY_PROJECT = Project(id=0, title="", description="", progress=0, total=0, done=0)
+
+
+def project_view(row):
+    total, done = row["total"], row["done"]
+    return Project(id=row["id"], title=row["title"], description=row["description"],
+                   progress=round(100 * done / total) if total else 0, total=total, done=done)
+
+
 class State(rx.State):
     token: str = rx.Cookie(name=db.COOKIE, max_age=db.SESSION_TIME, same_site="strict")
     ready: bool = False
     username: str = ""
     user_id: int = 0
     registering: bool = False
+    projects: list[Project] = []
+    project: Project = EMPTY_PROJECT
+    members: list[Member] = []
+    admin: bool = False
+    dialog: str = ""
+    _project_id: int = 0
 
     def _attempt(self, action):
         try:
@@ -26,6 +61,34 @@ class State(rx.State):
         except (sqlite3.Error, OSError):
             log.exception("Ошибка доступа к данным Organix")
             return rx.toast.error("Не удалось открыть или сохранить данные.")
+
+
+    def _reload(self, user_id):
+        if not self._project_id:
+            self.projects = [project_view(row) for row in db.projects(user_id)]
+            return
+        project, _, members, _ = db.project_data(user_id, self._project_id)
+        self.project = project_view(project)
+        self.admin = project["role"] == "admin"
+        self.members = [
+            Member(id=row["id"], value=str(row["id"]), username=row["username"], name=row["name"],
+                   bio=row["bio"], qualifications=row["qualifications"],
+                   admin=row["role"] == "admin", owner=bool(row["owner"]))
+            for row in members
+        ]
+
+    def _change(self, action, *, redirect=False):
+        def run():
+            user = db.session_user(self.token)
+            if not user:
+                self.token = self.username = ""
+                return rx.redirect("/")
+            result = action(user["id"])
+            self.dialog = ""
+            if redirect:
+                return rx.redirect(f"/projects/{result}" if result else "/projects")
+            self._reload(user["id"])
+        return self._attempt(run)
 
     @rx.event
     def load(self):
@@ -55,3 +118,26 @@ class State(rx.State):
             self.registering = False
             self.user_id = 0
         return self._attempt(run)
+
+    @rx.event
+    def close_dialog(self, opened: bool):
+        if not opened:
+            self.dialog = ""
+
+    @rx.event
+    def save_project(self, form: dict[str, Any]):
+        return self._change(lambda user: db.save_project(user, self._project_id, form), redirect=True)
+
+    @rx.event
+    def delete_project(self):
+        return self._change(lambda user: db.delete_project(user, self._project_id), redirect=True)
+
+    @rx.event
+    def add_member(self, form: dict[str, Any]):
+        return self._change(lambda user: db.add_member(user, self._project_id, form.get("identifier", "")))
+
+    @rx.event
+    def change_member(self, member: int, role: str):
+        return self._change(lambda user: db.change_member(user, self._project_id, member, role))
+
+
