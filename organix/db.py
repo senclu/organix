@@ -1,4 +1,3 @@
-import os
 import sqlite3
 import unicodedata
 from contextlib import closing, contextmanager
@@ -118,3 +117,101 @@ def session_user(token):
 def logout(token):
     with connection(write=True) as conn:
         conn.execute("DELETE FROM user_sessions WHERE token_hash = ?", (token_digest(token),))
+
+
+def membership(conn, user, project, admin=False):
+    row = conn.execute(
+        "SELECT m.role,p.owner_id FROW project_members m JOIN projects p ON p.id = m.project_id"
+        "WHERE m.user_id = ? AND m.project_id = ?", (user, project),
+    ).fetchone()
+    if not row:
+        raise Error("Проект не найден или доступ к нему закрыт.")
+    if admin and row["role"] != "admin":
+        raise Error("Действие доступно администратору проекта.")
+    return row
+PROJECTS = """
+    SELECT p.id, p.title, p.description, m.role,
+        count(t.id) AS total, count(CASE WHEN t.status = 'done' THEN 1 END) AS done
+    FROM projects p JOIN project_members m ON m.project_id = p.id
+    LEFT JOIN tasks t ON t.project_id = p.id
+    WHERE m.user_id = ?
+"""
+
+
+def projects(user):
+    with connection() as conn:
+        return conn.execute(PROJECTS + " GROUP BY p.id ORDER BY p.id DESC",(user,)).fetchall()
+
+
+def projects_data(user, project):
+    with connection() as conn:
+        membership(conn, user, project)
+        item = conn.execute(PROJECTS + "AND p.id = ? GROUP BY p.id",(user, project)). fetchone()
+        tasks = conn.execute(
+            "SELECT t.*, u.username AS assignee FROM tasks t LEFT JOIN users u"
+            "ON u.id = t.assignee_id WHERE t.project_id = ? ORDER BY t.id",(project,),    
+        ).fetchall()
+        members = conn.execute(
+            "SELECT u.id, u.username, u.name, u.bio, u.qualifications, m.role, "
+            "u.id = p.owner_id AS owner FROM project_members m JOIN users u ON u.id = m.user_id "
+            "JOIN projects p ON p.id = m.project_id WHERE p.id = ? ORDER BY owner DESC, u.id",
+            (project,),
+        ).fetchall()
+        documents = conn.execute(
+            "SELECT id, filename, size, uploader_id FROM project_documents "
+            "WHERE project_id = ? ORDER BY id DESC", (project,),
+        ).fetchall()
+    return item, tasks, members, documents
+
+
+def save_project(user, project, form):
+    title = clean(form.get("title", ""), "Название", 120, required=True)
+    description = clean(form.get("description", ""), "Описание", 3000)
+    with connection(write=True) as conn:
+        if project:
+            membership(conn, user, project, admin=True)
+            conn.execute("UPDATE projects SET title = ?, description = ? WHERE id = ?",
+                         (title, description, project))
+            return project
+        project = conn.execute(
+            "INSERT INTO projects (owner_id, title, description) VALUES (?, ?, ?)",
+            (user, title, description),
+        ).lastrowid
+        conn.execute("INSERT INTO project_members (project_id, user_id, role) VALUES (?, ?, 'admin')",
+                     (project, user))
+        return project
+
+
+def delete_project(user, project):
+    with connection(write=True) as conn:
+        membership(conn, user, project, admin=True)
+        conn.execute("DELETE FROM projects WHERE id = ?", (project,))
+
+
+def add_member(user, project, identifier):
+    identity = key(clean(identifier, "Ник или почта", 254, required=True))
+    with connection(write=True) as conn:
+        membership(conn, user, project, admin=True)
+        member = conn.execute("SELECT id FROM users WHERE username_key = ? OR email_key = ?",
+                              (identity, identity)).fetchone()
+        if not member:
+            raise Error("Пользователь не найден.")
+        added = conn.execute(
+            "INSERT INTO project_members (project_id, user_id) VALUES (?, ?) ON CONFLICT DO NOTHING",
+            (project, member["id"]),
+        )
+        if not added.rowcount:
+            raise Error("Этот пользователь уже участвует в проекте.")
+
+
+def change_member(user, project, member, role):
+    with connection(write=True) as conn:
+        actor = membership(conn, user, project, admin=True)
+        if member == actor["owner_id"]:
+            raise Error("Роль создателя проекта изменить нельзя.")
+        if role == "remove":
+            conn.execute("DELETE FROM project_members WHERE project_id = ? AND user_id = ?",
+                         (project, member))
+        elif role in {"admin", "member"}:
+            conn.execute("UPDATE project_members SET role = ? WHERE project_id = ? AND user_id = ?",
+                         (role, project, member))
