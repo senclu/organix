@@ -1,5 +1,3 @@
-"""Действия интерфейса и данные открытой страницы."""
-
 import logging
 import sqlite3
 from typing import Any, TypedDict
@@ -62,7 +60,6 @@ class State(rx.State):
             log.exception("Ошибка доступа к данным Organix")
             return rx.toast.error("Не удалось открыть или сохранить данные.")
 
-
     def _reload(self, user_id):
         if not self._project_id:
             self.projects = [project_view(row) for row in db.projects(user_id)]
@@ -92,10 +89,30 @@ class State(rx.State):
 
     @rx.event
     def load(self):
+        path = (self.router.url.path or "/").rstrip("/") or "/"
+        self.ready = False
+        self.project = EMPTY_PROJECT
+        self._project_id = 0
+        self.dialog = ""
+        self.admin = False
+        self.projects, self.members = [], []
+
         def run():
             user = db.session_user(self.token)
             self.username = user["username"] if user else ""
             self.user_id = user["id"] if user else 0
+            if not user:
+                return rx.redirect("/") if path != "/" else None
+            if path == "/":
+                return rx.redirect("/projects")
+            if path.startswith("/projects/"):
+                segment = path.rsplit("/", 1)[-1]
+                if not segment.isascii() or not segment.isdigit() or len(segment) > 18:
+                    raise db.Error("Проект не найден.")
+                self._project_id = int(segment)
+                if self._project_id == 0:
+                    raise db.Error("Проект не найден.")
+            self._reload(user["id"])
 
         result = self._attempt(run)
         self.ready = True
@@ -107,7 +124,7 @@ class State(rx.State):
             password = form.get("password", "")
             identifier = db.register(form) if self.registering else form.get("identifier", "")
             self.token = db.login(identifier, password)
-            return self.load()
+            return rx.redirect("/projects")
         return self._attempt(run)
 
     @rx.event
@@ -116,7 +133,7 @@ class State(rx.State):
             db.logout(self.token)
             self.token = self.username = ""
             self.registering = False
-            self.user_id = 0
+            return rx.redirect("/")
         return self._attempt(run)
 
     @rx.event
@@ -139,5 +156,3 @@ class State(rx.State):
     @rx.event
     def change_member(self, member: int, role: str):
         return self._change(lambda user: db.change_member(user, self._project_id, member, role))
-
-
