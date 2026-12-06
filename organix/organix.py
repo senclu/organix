@@ -1,12 +1,16 @@
 import reflex as rx
+from reflex.components.el.elements.typography import Div
+from reflex.event import no_args_event_spec
 
 from . import db
+from .document_api import api
 from .state import State
 from .document_api import api
 
 
 CONTAINER_WIDTH = "min(100% - 2rem, 75rem)"
 NARROW_SCREEN = "@media (max-width: 48rem)"
+FOCUS_OUTLINE = {"outline": "2px solid var(--accent-9)"}
 FIELD_LABEL = {"font_size": "0.875rem", "font_weight": "500"}
 EXCERPT = {
     "display": "-webkit-box",
@@ -14,6 +18,14 @@ EXCERPT = {
     "WebkitLineClamp": "2",
     "overflow": "hidden",
 }
+COLUMN_BACKGROUNDS = {"todo": "#eeebf7", "in_progress": "#eee9ff", "done": "#e7f2eb"}
+
+
+class DragSurface(Div):
+    on_drag_start: rx.EventHandler[no_args_event_spec]
+    on_drag_end: rx.EventHandler[no_args_event_spec]
+    on_drag_over: rx.EventHandler[no_args_event_spec]
+    on_drop: rx.EventHandler[no_args_event_spec]
 
 
 def button(label, event, **props):
@@ -27,6 +39,19 @@ def field(label, name, value="", *, multiline=False, kind="text", **props):
     return rx.vstack(
         rx.el.label(label, html_for=name, style=FIELD_LABEL),
         control(id=name, name=name, default_value=value, width="100%", **props),
+        spacing="1", width="100%",
+    )
+
+
+def option_field(label, name, value, *options):
+    return rx.vstack(
+        rx.el.label(label, html_for=name, style=FIELD_LABEL),
+        rx.el.select(
+            *options, id=name, name=name, default_value=value,
+            width="100%", padding="0.45rem 0.65rem", border="1px solid var(--gray-7)",
+            border_radius="0.4rem", background="white", color="inherit", font="inherit",
+            style={"_focus_visible": FOCUS_OUTLINE},
+        ),
         spacing="1", width="100%",
     )
 
@@ -189,6 +214,55 @@ def projects():
     ))
 
 
+def task_card(task):
+    return DragSurface.create(
+        rx.el.button(
+            rx.text(task["title"], weight="bold", size="4"),
+            rx.text(task["description"], size="2", style=EXCERPT),
+            rx.hstack(
+                rx.badge(task["priority_label"], variant="soft"),
+                rx.cond(task["tag"], rx.badge(task["tag"], color_scheme="gray")),
+                rx.cond(task["deadline"], rx.text(task["deadline"], size="2")),
+                wrap="wrap", align="center",
+            ),
+            rx.cond(task["assignee"], rx.text("@" + task["assignee"], size="2", color_scheme="gray")),
+            on_click=State.open_task(task), type="button",
+            display="grid", gap="0.5rem", min_width="0", width="100%", padding="0.85rem",
+            text_align="left", color="inherit", border="1px solid #e2def0",
+            border_radius="0.75rem", background="white",
+            cursor=rx.cond(task["movable"], "grab", "pointer"),
+            style={"_focus_visible": FOCUS_OUTLINE},
+        ),
+        draggable=task["movable"], on_drag_start=State.start_drag(task["id"], task["revision"]),
+        on_drag_end=State.end_drag,
+    )
+
+
+def column(status, label):
+    tasks = State.tasks[status]
+    return DragSurface.create(
+        rx.hstack(rx.heading(label, as_="h2", size="4"), rx.badge(tasks.length()), align="center"),
+        rx.cond(tasks.length() == 0, rx.text("Нет задач", size="2", color_scheme="gray")),
+        rx.foreach(tasks, task_card),
+        on_drag_over=rx.prevent_default, on_drop=State.drop_task(status).prevent_default,
+        display="grid", gap="0.75rem", min_width="0", min_height="10rem", padding="1rem",
+        border_radius="0.9rem", background=COLUMN_BACKGROUNDS[status],
+    )
+
+
+def board():
+    return rx.vstack(
+        button("Новая задача", State.new_task, variant="soft"),
+        rx.box(
+            *(column(status, label) for status, label in db.STATUSES.items()),
+            display="grid", gap="1rem", width="100%", align_items="start",
+            grid_template_columns="repeat(3, minmax(0, 1fr))",
+            style={NARROW_SCREEN: {"grid_template_columns": "1fr"}},
+        ),
+        width="100%", spacing="4",
+    )
+
+
 def member_row(member):
     return rx.card(
         rx.hstack(
@@ -230,6 +304,59 @@ def member_panel():
     )
 
 
+def task_form():
+    task = State.task
+    options = [
+        rx.el.option("Без исполнителя", value="0"),
+        rx.cond(
+            State.admin,
+            rx.foreach(State.members, lambda member: rx.el.option("@" + member["username"], value=member["value"])),
+            rx.el.option("Я", value=State.user_id.to_string()),
+        ),
+    ]
+    return form(
+        State.save_task, "Сохранить",
+        field("Название", "title", task["title"], required=True, max_length=150),
+        field("Описание", "description", task["description"], multiline=True, max_length=6000),
+        field("Тег", "tag", task["tag"], max_length=40),
+        option_field("Приоритет", "priority", task["priority"],
+                     *(rx.el.option(label, value=key) for key, label in db.PRIORITIES.items())),
+        field("Срок", "deadline", task["deadline"], kind="date"),
+        option_field("Исполнитель", "assignee", task["assignee_value"], *options),
+        rx.cond(task["id"] > 0, option_field(
+            "Статус", "status", task["status"],
+            *(rx.el.option(label, value=key) for key, label in db.STATUSES.items()),
+        )),
+    )
+
+
+def task_dialogs():
+    task = State.task
+    return rx.fragment(
+        modal(
+            "task", task["title"],
+            rx.badge(rx.match(task["status"], *db.STATUSES.items(), "")),
+            rx.cond(task["description"], rx.text(task["description"], white_space="pre-wrap")),
+            rx.text("Приоритет: " + task["priority_label"]),
+            rx.cond(task["tag"], rx.text("Тег: " + task["tag"])),
+            rx.cond(task["deadline"], rx.text("Срок: " + task["deadline"])),
+            rx.cond(task["assignee"], rx.text("Исполнитель: @" + task["assignee"])),
+            rx.cond(task["movable"], rx.hstack(
+                *(rx.cond(task["status"] != status, button(
+                    label, State.move_task(task["id"], task["revision"], status), variant="soft",
+                )) for status, label in db.STATUSES.items()),
+                wrap="wrap",
+            )),
+            rx.cond(State.admin, rx.hstack(
+                button("Редактировать", State.set_dialog("task-form")),
+                button("Удалить", State.set_dialog("delete-task"), color_scheme="red", variant="soft"),
+            )),
+        ),
+        modal("task-form", rx.cond(task["id"] > 0, "Редактировать задачу", "Новая задача"), task_form()),
+        confirm("delete-task", "Удалить задачу?", "Карточка будет удалена с доски.", State.delete_task),
+    )
+
+
 def workspace():
     project = State.project
     return shell(rx.cond(
@@ -243,12 +370,20 @@ def workspace():
             ),
             rx.cond(project["description"], rx.text(project["description"], white_space="pre-wrap")),
             progress(project),
-            member_panel(),
+            rx.hstack(
+                *(button(label, State.set_panel(key),
+                         variant=rx.cond(State.panel == key, "solid", "soft"),
+                         aria_pressed=State.panel == key)
+                  for key, label in (("board", "Доска"), ("members", "Участники"))),
+                wrap="wrap",
+            ),
+            rx.match(State.panel, ("members", member_panel()), board()),
             modal("settings", "Настройки проекта", project_form(True), button(
                 "Удалить проект", State.set_dialog("delete-project"), color_scheme="red", variant="soft",
             )),
             confirm("delete-project", "Удалить проект?", "Задачи, участники и документы будут удалены.",
                     State.delete_project),
+            task_dialogs(),
             width="100%", spacing="4",
         ),
         rx.vstack(rx.heading("Проект недоступен"), rx.link("Все проекты", href="/projects")),
