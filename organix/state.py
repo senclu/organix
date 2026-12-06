@@ -226,4 +226,24 @@ class State(rx.State):
         task, revision = self._drag
         self._drag = (0, 0)
         if task:
-            return self.move_task(task, revision, status)    
+            return self.move_task(task, revision, status) 
+
+    @rx.event
+    async def upload(self, files: list[rx.UploadFile]):
+        try:
+            if len(files) != 1:
+                return rx.toast.error("Выберите один документ.")
+            file = files[0]
+            content = await file.read(db.FILE_LIMIT + 1)
+            result = self._change(lambda user: db.add_document(
+                user, self._project_id, file.filename or "", content,
+            ))
+            return result or rx.clear_selected_files(UPLOAD)
+        finally:
+            for file in files:
+                await file.close()
+
+    @rx.event
+    def delete_document(self, document: int):
+        return self._change(lambda user: db.document(user, self._project_id, document, delete=True))
+
