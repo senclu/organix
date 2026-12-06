@@ -2,6 +2,7 @@ import reflex as rx
 
 from . import db
 from .state import State
+from .document_api import api
 
 
 CONTAINER_WIDTH = "min(100% - 2rem, 75rem)"
@@ -259,7 +260,7 @@ def home():
 
 
 app = rx.App(
-    html_lang="ru", style={"background": "#f7f6fc"},
+    api_transformer=api, html_lang="ru", style={"background": "#f7f6fc"},
     theme=rx.theme(accent_color="violet", gray_color="slate", radius="large", appearance="light"),
 )
 app.register_lifespan_task(db.initialize)
