@@ -1,7 +1,7 @@
 import sqlite3
 import unicodedata
 from contextlib import closing, contextmanager
-from pathlib import Path
+from pathlib import Path, PurePath
 import hashlib
 import hmac
 import secrets
@@ -14,6 +14,8 @@ ROOT = Path(__file__).resolve().parents[1]
 DATABASE = ROOT / "data"
 COOKIE = "organix_projects_session"
 SESSION_TIME = 14 * 86400
+FILE_LIMIT = 10 * 1024 * 1024
+EXTENSIONS = ".md .markdown .txt .pdf .doc .docx .odt .rtf .xls .xlsx .csv .ppt .pptx".split()
 STATUSES = {"todo": "Нужно сделать", "in_progress": "В работе", "done": "Готово"}
 PRIORITIES = {"low": "Низкий", "mid": "Средний", "high": "Высокий"}
 
@@ -314,4 +316,40 @@ def delete_task(user, project, task, revision):
     with connection(write=True) as conn:
         membership(conn, user, project, admin=True)
         checked_task(conn, project, task, revision)
-        conn.execute("DELETE FROM tasks WHERE id = ?", (task,))                        
+        conn.execute("DELETE FROM tasks WHERE id = ?", (task,))   
+
+
+def add_document(user, project, filename, content):
+    filename = clean(filename, "Имя файла", 180, required=True)
+    extension = PurePath(filename).suffix.lower()
+    if any(char in "/\\" or ord(char) < 32 or ord(char) == 127 for char in filename):
+        raise Error("Имя файла содержит недопустимые символы.")
+    if extension not in EXTENSIONS or not 1 <= len(content) <= FILE_LIMIT:
+        raise Error("Выберите непустой текстовый, PDF или офисный файл размером до 10 МБ.")
+    if extension in {".md", ".markdown"}:
+        try:
+            content.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise Error("Сохраните Markdown в кодировке UTF-8.") from exc
+    with connection(write=True) as conn:
+        membership(conn, user, project, admin=True)
+        conn.execute(
+            "INSERT INTO project_documents (project_id, uploader_id, filename, content) VALUES (?, ?, ?, ?)",
+            (project, user, filename, content),
+        )
+
+
+def document(user, project, doc, delete=False):
+    with connection(write=delete) as conn:
+        actor = membership(conn, user, project)
+        fields = "uploader_id" if delete else "filename, content"
+        row = conn.execute(
+            f"SELECT {fields} FROM project_documents WHERE project_id = ? AND id = ?", (project, doc),
+        ).fetchone()
+        if not row:
+            raise Error("Документ не найден.")
+        if delete:
+            if actor["role"] != "admin" and row["uploader_id"] != user:
+                raise Error("Удалить документ может администратор или автор загрузки.")
+            conn.execute("DELETE FROM project_documents WHERE id = ?", (doc,))
+        return row
