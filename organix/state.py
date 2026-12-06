@@ -15,7 +15,7 @@ class Project(TypedDict):
     description: str
     progress: int
     total: int
-    done: int
+    done: int    
 
 
 class Member(TypedDict):
@@ -29,7 +29,27 @@ class Member(TypedDict):
     owner: bool
 
 
+class Task(TypedDict):
+    id: int
+    title: str
+    description: str
+    tag: str
+    priority: str
+    priority_label: str
+    status: str
+    deadline: str
+    assignee: str
+    assignee_value: str
+    revision: int
+    movable: bool   
+
+
+EMPTY_TASK = Task(id=0, title="", description="", tag="", priority="mid", priority_label="Средний",
+                  status="todo", deadline="", assignee="", assignee_value="0", revision=0, movable=False)
+
+
 EMPTY_PROJECT = Project(id=0, title="", description="", progress=0, total=0, done=0)
+
 
 
 def project_view(row):
@@ -67,6 +87,16 @@ class State(rx.State):
         project, _, members, _ = db.project_data(user_id, self._project_id)
         self.project = project_view(project)
         self.admin = project["role"] == "admin"
+        board = {status: [] for status in db.STATUSES}
+        for row in tasks:
+            board[row["status"]].append(Task(
+                id=row["id"], title=row["title"], description=row["description"], tag=row["tag"],
+                priority=row["priority"], priority_label=db.PRIORITIES[row["priority"]],
+                status=row["status"], deadline=row["deadline"] or "", assignee=row["assignee"] or "",
+                assignee_value=str(row["assignee_id"] or 0), revision=row["revision"],
+                movable=self.admin or row["assignee_id"] in (None, user_id),
+            ))
+        self.tasks = board
         self.members = [
             Member(id=row["id"], value=str(row["id"]), username=row["username"], name=row["name"],
                    bio=row["bio"], qualifications=row["qualifications"],
@@ -93,10 +123,13 @@ class State(rx.State):
         self.ready = False
         self.project = EMPTY_PROJECT
         self._project_id = 0
-        self.dialog = ""
+        self.panel, self.dialog = "board", ""
         self.admin = False
+        self._drag = (0, 0)
         self.projects, self.members = [], []
+        self.tasks = {status: [] for status in db.STATUSES}
 
+        
         def run():
             user = db.session_user(self.token)
             self.username = user["username"] if user else ""
@@ -156,3 +189,44 @@ class State(rx.State):
     @rx.event
     def change_member(self, member: int, role: str):
         return self._change(lambda user: db.change_member(user, self._project_id, member, role))
+
+     @rx.event
+    def new_task(self):
+        self.task = EMPTY_TASK
+        self.dialog = "task-form"
+
+    @rx.event
+    def open_task(self, task: Task):
+        self.task = task
+        self.dialog = "task"
+
+    @rx.event
+    def save_task(self, form: dict[str, Any]):
+        return self._change(
+            lambda user: db.save_task(user, self._project_id, self.task["id"], self.task["revision"], form),
+        )
+
+    @rx.event
+    def delete_task(self):
+        return self._change(
+            lambda user: db.delete_task(user, self._project_id, self.task["id"], self.task["revision"]),
+        )
+
+    @rx.event
+    def move_task(self, task: int, revision: int, status: str):
+        return self._change(lambda user: db.move_task(user, self._project_id, task, revision, status))
+
+    @rx.event
+    def start_drag(self, task: int, revision: int):
+        self._drag = (task, revision)
+
+    @rx.event
+    def end_drag(self):
+        self._drag = (0, 0)
+
+    @rx.event
+    def drop_task(self, status: str):
+        task, revision = self._drag
+        self._drag = (0, 0)
+        if task:
+            return self.move_task(task, revision, status)    

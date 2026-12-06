@@ -12,6 +12,8 @@ ROOT = Path(__file__).resolve().parents[1]
 DATABASE = ROOT / "data"
 COOKIE = "organix_projects_session"
 SESSION_TIME = 14 * 86400
+STATUSES = {"todo": "Нужно сделать", "in_progress": "В работе", "done": "Готово"}
+PRIORITIES = {"low": "Низкий", "mid": "Средний", "high": "Высокий"}
 
 class Error(Exception):
     """Сообщение, показываемое пользователю"""
@@ -243,3 +245,85 @@ def change_member(user, project, member, role):
         elif role in {"admin", "member"}:
             conn.execute("UPDATE project_members SET role = ? WHERE project_id = ? AND user_id = ?",
                          (role, project, member))
+
+
+def checked_task(conn, project, task, revision):
+    row = conn.execute("""
+        SELECT * 
+        FROM tasks 
+        WHERE project_id = ? AND id = ?
+        """, 
+        (project, task)).fetchone()
+    if not row or row["revision"] != revision:
+        raise Error("Задача изменилась. Откройте её заново.")
+    return row    
+
+
+def save_task(user, project, task, revision, form):
+    title = clean(form.get("title", ""), "Название", 150, required=True)
+    description = clean(form.get("description", ""), "Описание", 6000)
+    tag = clean(form.get("tag", ""), "Тег", 40)
+    priority = clean(form.get("priority") or "mid", "Приоритет", 8)
+    status = clean(form.get("status") or "todo", "Статус", 12)
+    if priority not in PRIORITIES or status not in STATUSES:
+        raise Error("Укажите допустимые статус и приоритет.")
+    try:
+        deadline = clean(form.get("deadline", ""), "Срок", 10)
+        deadline = date.fromisoformat(deadline).isoformat() if deadline else None
+        assignee = int(form.get("assignee") or "0") or None
+    except (ValueError, TypeError) as exc:
+        raise Error("Проверьте срок и исполнителя.") from exc
+    fields = (title, description, tag, priority, deadline)
+    with connection(write=True) as conn:
+        actor = membership(conn, user, project, admin=bool(task))
+        if assignee:
+            if actor["role"] != "admin" and assignee != user:
+                raise Error("Назначить другого исполнителя может администратор проекта.")
+            membership(conn, assignee, project)
+        if task:
+            current = checked_task(conn, project, task, revision)
+            if status != "todo" and assignee is None:
+                assignee = current["assignee_id"] or user
+            conn.execute("""
+                UPDATE tasks 
+                SET title = ?, description = ?, tag = ?, priority = ?, deadline = ?,
+                assignee_id = ?, status = ?, revision = revision + 1 
+                WHERE id = ?
+                """,
+                (*fields, assignee, status, task),
+            )
+        else:
+            conn.execute(
+                "INSERT INTO tasks (title, description, tag, priority, deadline, assignee_id, "
+                "project_id, author_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (*fields, assignee, project, user),
+            )
+
+
+def move_task(user, project, task, revision, status):
+    if status not in STATUSES:
+        raise Error("Выберите допустимый статус.")
+    with connection(write=True) as conn:
+        admin = membership(conn, user, project)["role"] == "admin"
+        row = checked_task(conn, project, task, revision)
+        assignee = row["assignee_id"]
+        if not admin and assignee not in (None, user):
+            raise Error("У задачи уже есть другой исполнитель.")
+        if row["status"] != status:
+            if status != "todo":
+                assignee = assignee or user
+            elif not admin:
+                assignee = None
+            conn.execute("""
+                UPDATE tasks 
+                SET status = ?, assignee_id = ?, revision = revision + 1 
+                WHERE id = ?
+                """,
+                         (status, assignee, task))
+
+
+def delete_task(user, project, task, revision):
+    with connection(write=True) as conn:
+        membership(conn, user, project, admin=True)
+        checked_task(conn, project, task, revision)
+        conn.execute("DELETE FROM tasks WHERE id = ?", (task,))                        
