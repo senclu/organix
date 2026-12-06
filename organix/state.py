@@ -4,6 +4,7 @@ from typing import Any, TypedDict
 import reflex as rx
 from . import db
 
+UPLOAD = "project_document"
 log = logging.getLogger(__name__)
 
 class Project(TypedDict):
@@ -40,6 +41,14 @@ class Task(TypedDict):
     revision: int
     movable: bool   
 
+class Document(TypedDict):
+    id: int
+    filename: str
+    size: str
+    href: str
+    removable: bool
+
+
 
 EMPTY_TASK = Task(id=0, title="", description="", tag="", priority="mid", priority_label="Средний",
                   status="todo", deadline="", assignee="", assignee_value="0", revision=0, movable=False)
@@ -67,6 +76,7 @@ class State(rx.State):
     tasks: dict[str, list[Task]] = {status: [] for status in db.STATUSES}
     _drag: tuple[int, int] = (0, 0)
     _project_id: int = 0
+    documents: list[Document] = []
 
     def _attempt(self, action):
         try:
@@ -81,7 +91,7 @@ class State(rx.State):
         if not self._project_id:
             self.projects = [project_view(row) for row in db.projects(user_id)]
             return
-        project, tasks, members, _ = db.project_data(user_id, self._project_id)
+        project, tasks, members, documents = db.project_data(user_id, self._project_id)
         self.project = project_view(project)
         self.admin = project["role"] == "admin"
         board = {status: [] for status in db.STATUSES}
@@ -99,6 +109,13 @@ class State(rx.State):
                    bio=row["bio"], qualifications=row["qualifications"],
                    admin=row["role"] == "admin", owner=bool(row["owner"]))
             for row in members
+        ]
+        self.documents = [
+            Document(id=row["id"], filename=row["filename"], size=f'{row["size"] / 1024:.1f} КБ',
+                     href=f'/_organix/documents/{project["id"]}/{row["id"]}',
+                     removable=self.admin or row["uploader_id"] == user_id
+                     )
+            for row in documents
         ]
 
     def _change(self, action, *, redirect=False):
