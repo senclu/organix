@@ -4,8 +4,7 @@ from reflex.event import no_args_event_spec
 
 from . import db
 from .document_api import api
-from .state import State
-from .document_api import api
+from .state import State, UPLOAD
 
 
 CONTAINER_WIDTH = "min(100% - 2rem, 75rem)"
@@ -15,16 +14,16 @@ FIELD_LABEL = {"font_size": "0.875rem", "font_weight": "500"}
 EXCERPT = {
     "display": "-webkit-box",
     "WebkitBoxOrient": "vertical",
-    "WebkitLineClamp": "2",
-    "overflow": "hidden",
+    "WebkitLineClamp": "2", #ограничивает количество строк текста до 2
+    "overflow": "hidden", #скрывает текст, который не помещается в блок
 }
 COLUMN_BACKGROUNDS = {"todo": "#eeebf7", "in_progress": "#eee9ff", "done": "#e7f2eb"}
 
 
-class DragSurface(Div):
+class DragSurface(Div): #компонент для перетаскивания задач на доске
     on_drag_start: rx.EventHandler[no_args_event_spec]
     on_drag_end: rx.EventHandler[no_args_event_spec]
-    on_drag_over: rx.EventHandler[no_args_event_spec]
+    on_drag_over: rx.EventHandler[no_args_event_spec] # обработчик события перетаскивания над другой областью
     on_drop: rx.EventHandler[no_args_event_spec]
 
 
@@ -33,17 +32,17 @@ def button(label, event, **props):
 
 
 def field(label, name, value="", *, multiline=False, kind="text", **props):
-    control = rx.text_area if multiline else rx.input
+    control = rx.text_area if multiline else rx.input #однострочное/многострочное поле
     if not multiline:
         props["type"] = kind
-    return rx.vstack(
-        rx.el.label(label, html_for=name, style=FIELD_LABEL),
+    return rx.vstack( #вертикальный контейнер
+        rx.el.label(label, html_for=name, style=FIELD_LABEL), #html_for=name — связывает подпись с полем, у которого такой же id
         control(id=name, name=name, default_value=value, width="100%", **props),
         spacing="1", width="100%",
     )
 
 
-def option_field(label, name, value, *options):
+def option_field(label, name, value, *options): #создание выпадающего списка
     return rx.vstack(
         rx.el.label(label, html_for=name, style=FIELD_LABEL),
         rx.el.select(
@@ -63,7 +62,7 @@ def form(event, submit, *fields, cancel=True, key=None):
             rx.hstack(
                 button("Отмена", State.set_dialog(""), variant="soft", color_scheme="gray") if cancel else rx.fragment(),
                 rx.button(submit, type="submit"),
-                justify="end", width="100%", margin_top="0.4rem",
+                justify="end", width="100%", margin_top="0.4rem", #justify="end" — прижимаем кнопки к правому краю;
             ),
             width="100%", spacing="3",
         ),
@@ -73,17 +72,17 @@ def form(event, submit, *fields, cancel=True, key=None):
 
 def modal(name, title, *content):
     active = State.dialog == name
-    return rx.dialog.root(
+    return rx.dialog.root( #корневой компонент диалогового окна.
         rx.dialog.content(
             rx.dialog.title(title),
             rx.cond(active, rx.vstack(*content, width="100%", spacing="3")),
-            aria_describedby=None, max_width="36rem",
+            aria_describedby=None, max_width="36rem", #отключаем автоматическую привязку описания окна через соответствующий ARIA-атрибут(HTML-атрибут)
         ),
         open=active, on_open_change=State.close_dialog,
     )
 
 
-def confirm(name, title, message, event):
+def confirm(name, title, message, event): #окно подтверждения действия
     return modal(
         name, title,
         rx.text(message),
@@ -99,7 +98,7 @@ def logo():
     return rx.image(src="/organix-logo.png", alt="Organix", display="block", width="auto", height="2rem")
 
 
-def auth():
+def auth(): #экран входа и регистрация
     return rx.center(
         rx.card(
             rx.vstack(
@@ -122,7 +121,7 @@ def auth():
                     ),
                 ),
                 button(rx.cond(State.registering, "Уже есть аккаунт", "Создать аккаунт"),
-                       State.set_registering(~State.registering), variant="ghost"),
+                       State.set_registering(~State.registering), variant="ghost"), #При нажатии переключаем состояние регистрации
                 width="100%", spacing="4",
             ),
             width="min(100%, 28rem)", size="4",
@@ -135,7 +134,7 @@ def loading():
     return rx.center(rx.spinner(), min_height="50vh", role="status")
 
 
-def shell(content):
+def shell(content): #общий каркас интерфейса приложения.
     return rx.cond(
         State.ready & (State.username != ""),
         rx.box(
@@ -160,7 +159,7 @@ def shell(content):
     )
 
 
-def progress(project):
+def progress(project): #прогресс проекта
     return rx.vstack(
         rx.text(f"Выполнено {project['done']} из {project['total']}", size="2", color_scheme="gray"),
         rx.progress(value=project["progress"], aria_label="Прогресс проекта", width="100%"),
@@ -168,7 +167,7 @@ def progress(project):
     )
 
 
-def project_card(project):
+def project_card(project): #создание карточки проекта на странице проектов
     return rx.link(
         rx.card(
             rx.vstack(
@@ -193,14 +192,14 @@ def project_form(editing):
     )
 
 
-def projects():
+def projects(): #формируем страницу со всеми проектами пользователя.
     return shell(rx.vstack(
         rx.hstack(
             rx.heading("Проекты", size="8"),
             button("Новый проект", State.set_dialog("new-project")),
             justify="between", align="center", wrap="wrap", width="100%",
         ),
-        rx.cond(
+        rx.cond( #есть ли у пользователя проекты
             State.projects.length() > 0,
             rx.box(
                 rx.foreach(State.projects, project_card),
@@ -220,12 +219,12 @@ def task_card(task):
             rx.text(task["title"], weight="bold", size="4"),
             rx.text(task["description"], size="2", style=EXCERPT),
             rx.hstack(
-                rx.badge(task["priority_label"], variant="soft"),
+                rx.badge(task["priority_label"], variant="soft"), #Добавляем значок с приоритетом задачи.
                 rx.cond(task["tag"], rx.badge(task["tag"], color_scheme="gray")),
                 rx.cond(task["deadline"], rx.text(task["deadline"], size="2")),
                 wrap="wrap", align="center",
             ),
-            rx.cond(task["assignee"], rx.text("@" + task["assignee"], size="2", color_scheme="gray")),
+            rx.cond(task["assignee"], rx.text("@" + task["assignee"], size="2", color_scheme="gray")), #показываем ник исполнителя, если он есть
             on_click=State.open_task(task), type="button",
             display="grid", gap="0.5rem", min_width="0", width="100%", padding="0.85rem",
             text_align="left", color="inherit", border="1px solid #e2def0",
@@ -233,28 +232,28 @@ def task_card(task):
             cursor=rx.cond(task["movable"], "grab", "pointer"),
             style={"_focus_visible": FOCUS_OUTLINE},
         ),
-        draggable=task["movable"], on_drag_start=State.start_drag(task["id"], task["revision"]),
+        draggable=task["movable"], on_drag_start=State.start_drag(task["id"], task["revision"]), #перетаскивания
         on_drag_end=State.end_drag,
     )
 
 
-def column(status, label):
+def column(status, label): #status - тех название
     tasks = State.tasks[status]
     return DragSurface.create(
         rx.hstack(rx.heading(label, as_="h2", size="4"), rx.badge(tasks.length()), align="center"),
         rx.cond(tasks.length() == 0, rx.text("Нет задач", size="2", color_scheme="gray")),
         rx.foreach(tasks, task_card),
-        on_drag_over=rx.prevent_default, on_drop=State.drop_task(status).prevent_default,
+        on_drag_over=rx.prevent_default, on_drop=State.drop_task(status).prevent_default, #1 - отменяет стандартное поведение браузера при наведении перетаскиваемого элемента.
         display="grid", gap="0.75rem", min_width="0", min_height="10rem", padding="1rem",
         border_radius="0.9rem", background=COLUMN_BACKGROUNDS[status],
     )
 
 
-def board():
+def board(): #формируем доску задач с колонками для каждого статуса.
     return rx.vstack(
         button("Новая задача", State.new_task, variant="soft"),
         rx.box(
-            *(column(status, label) for status, label in db.STATUSES.items()),
+            *(column(status, label) for status, label in db.STATUSES.items()), #генераторное выражение с распаковкой через *
             display="grid", gap="1rem", width="100%", align_items="start",
             grid_template_columns="repeat(3, minmax(0, 1fr))",
             style={NARROW_SCREEN: {"grid_template_columns": "1fr"}},
@@ -263,7 +262,7 @@ def board():
     )
 
 
-def member_row(member):
+def member_row(member): #формируем карточку участника проекта
     return rx.card(
         rx.hstack(
             rx.vstack(
@@ -293,7 +292,7 @@ def member_row(member):
     )
 
 
-def member_panel():
+def member_panel(): #формируем панель участников проекта
     return rx.vstack(
         rx.cond(State.admin, button("Добавить участника", State.set_dialog("member"), variant="soft")),
         rx.foreach(State.members, member_row),
@@ -304,7 +303,48 @@ def member_panel():
     )
 
 
-def task_form():
+def document_row(doc): #формируем карточку документа
+    return rx.card(
+        rx.hstack(
+            rx.el.a(rx.icon("download", size=16), doc["filename"], href=doc["href"],
+                    download=doc["filename"], display="flex", align_items="center",
+                    gap="0.5rem", color="var(--accent-11)"),
+            rx.spacer(), rx.text(doc["size"], size="2", color_scheme="gray"),
+            rx.cond(doc["removable"],
+                    button("Удалить", State.delete_document(doc["id"]), variant="soft", color_scheme="red")),
+            align="center", wrap="wrap",
+        ),
+        width="100%",
+    )
+
+
+def document_panel(): #формируем панель документов проекта
+    return rx.vstack(
+        rx.cond(
+            State.admin,
+            rx.vstack(
+                rx.upload(
+                    "Выберите или перетащите файл (до 10 МБ)", id=UPLOAD,
+                    multiple=False, max_files=1, max_size=db.FILE_LIMIT,
+                    width="100%", padding="1rem", border="1px dashed var(--accent-8)",
+                    border_radius="0.75rem", cursor="pointer",
+                ),
+                rx.cond(rx.selected_files(UPLOAD).length() > 0, rx.hstack(
+                    rx.foreach(rx.selected_files(UPLOAD), lambda name: rx.text(name, size="2")),
+                    button("Загрузить", State.upload(rx.upload_files(upload_id=UPLOAD))),
+                    button("Отмена", rx.clear_selected_files(UPLOAD), variant="soft"),
+                    wrap="wrap", align="center",
+                )),
+                width="100%",
+            ),
+        ),
+        rx.cond(State.documents.length() == 0, rx.text("Документов пока нет.", color_scheme="gray")),
+        rx.foreach(State.documents, document_row),
+        width="100%", spacing="3",
+    )
+
+
+def task_form(): #формируем форму создания/редактирования задачи
     task = State.task
     options = [
         rx.el.option("Без исполнителя", value="0"),
@@ -330,7 +370,7 @@ def task_form():
     )
 
 
-def task_dialogs():
+def task_dialogs(): #формируем диалоговые окна для задач
     task = State.task
     return rx.fragment(
         modal(
@@ -357,7 +397,7 @@ def task_dialogs():
     )
 
 
-def workspace():
+def workspace(): #формируем рабочее пространство проекта
     project = State.project
     return shell(rx.cond(
         project["id"] > 0,
@@ -374,10 +414,10 @@ def workspace():
                 *(button(label, State.set_panel(key),
                          variant=rx.cond(State.panel == key, "solid", "soft"),
                          aria_pressed=State.panel == key)
-                  for key, label in (("board", "Доска"), ("members", "Участники"))),
+                  for key, label in (("board", "Доска"), ("members", "Участники"), ("docs", "Документы"))),
                 wrap="wrap",
             ),
-            rx.match(State.panel, ("members", member_panel()), board()),
+            rx.match(State.panel, ("members", member_panel()), ("docs", document_panel()), board()),
             modal("settings", "Настройки проекта", project_form(True), button(
                 "Удалить проект", State.set_dialog("delete-project"), color_scheme="red", variant="soft",
             )),
@@ -394,7 +434,7 @@ def home():
     return rx.cond(State.ready & (State.username == ""), auth(), loading())
 
 
-app = rx.App(
+app = rx.App( #инициализируем приложение
     api_transformer=api, html_lang="ru", style={"background": "#f7f6fc"},
     theme=rx.theme(accent_color="violet", gray_color="slate", radius="large", appearance="light"),
 )

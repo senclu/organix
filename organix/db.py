@@ -146,6 +146,8 @@ def membership(conn, user, project, admin=False):
     if admin and row["role"] != "admin":
         raise Error("Действие доступно администратору проекта.")
     return row
+
+
 PROJECTS = """
     SELECT p.id, p.title, p.description, m.role, count(t.id) AS total, 
     count(CASE WHEN t.status = 'done' THEN 1 END) AS done
