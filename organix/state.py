@@ -69,6 +69,10 @@ class State(rx.State):
     members: list[Member] = []
     admin: bool = False
     dialog: str = ""
+    panel: str = "board"
+    task: Task = EMPTY_TASK
+    tasks: dict[str, list[Task]] = {status: [] for status in db.STATUSES}
+    _drag: tuple[int, int] = (0, 0)
     _project_id: int = 0
 
     def _attempt(self, action):
@@ -84,7 +88,7 @@ class State(rx.State):
         if not self._project_id:
             self.projects = [project_view(row) for row in db.projects(user_id)]
             return
-        project, _, members, _ = db.project_data(user_id, self._project_id)
+        project, tasks, members, _ = db.project_data(user_id, self._project_id)
         self.project = project_view(project)
         self.admin = project["role"] == "admin"
         board = {status: [] for status in db.STATUSES}
@@ -122,6 +126,7 @@ class State(rx.State):
         path = (self.router.url.path or "/").rstrip("/") or "/"
         self.ready = False
         self.project = EMPTY_PROJECT
+        self.task = EMPTY_TASK
         self._project_id = 0
         self.panel, self.dialog = "board", ""
         self.admin = False
@@ -190,7 +195,7 @@ class State(rx.State):
     def change_member(self, member: int, role: str):
         return self._change(lambda user: db.change_member(user, self._project_id, member, role))
 
-     @rx.event
+    @rx.event
     def new_task(self):
         self.task = EMPTY_TASK
         self.dialog = "task-form"
