@@ -1,13 +1,10 @@
 import logging
 import sqlite3
 from typing import Any, TypedDict
-
 import reflex as rx
-
 from . import db
 
 log = logging.getLogger(__name__)
-
 
 class Project(TypedDict):
     id: int
@@ -46,17 +43,13 @@ class Task(TypedDict):
 
 EMPTY_TASK = Task(id=0, title="", description="", tag="", priority="mid", priority_label="Средний",
                   status="todo", deadline="", assignee="", assignee_value="0", revision=0, movable=False)
-
-
 EMPTY_PROJECT = Project(id=0, title="", description="", progress=0, total=0, done=0)
-
 
 
 def project_view(row):
     total, done = row["total"], row["done"]
     return Project(id=row["id"], title=row["title"], description=row["description"],
                    progress=round(100 * done / total) if total else 0, total=total, done=done)
-
 
 class State(rx.State):
     token: str = rx.Cookie(name=db.COOKIE, max_age=db.SESSION_TIME, same_site="strict")
@@ -133,8 +126,7 @@ class State(rx.State):
         self._drag = (0, 0)
         self.projects, self.members = [], []
         self.tasks = {status: [] for status in db.STATUSES}
-
-        
+       
         def run():
             user = db.session_user(self.token)
             self.username = user["username"] if user else ""
